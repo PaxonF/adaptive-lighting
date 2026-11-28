@@ -144,6 +144,7 @@ from .const import (
     ICON_COLOR_TEMP,
     ICON_MAIN,
     ICON_SLEEP,
+    MANUAL_CONTROL_ON_RELOAD,
     SERVICE_CHANGE_SWITCH_SETTINGS,
     SLEEP_MODE_SWITCH,
     TURNING_OFF_DELAY,
@@ -514,6 +515,10 @@ async def async_setup_entry(
     if (manager := data.get(ATTR_ADAPTIVE_LIGHTING_MANAGER)) is None:
         manager = AdaptiveLightingManager(hass)
         data[ATTR_ADAPTIVE_LIGHTING_MANAGER] = manager
+        # Restore manual control kept from a reload of the last entry.
+        for light, attrs in hass.data.pop(MANUAL_CONTROL_ON_RELOAD, {}).items():
+            if is_on(hass, light):
+                manager.manual_control[light] = attrs
 
     sleep_mode_switch = SimpleSwitch(
         which="Sleep Mode",
@@ -1085,7 +1090,11 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         last_state: State | None = await self.async_get_last_state()
         is_new_entry = last_state is None  # newly added to HA
         if is_new_entry or last_state.state == STATE_ON:  # type: ignore[union-attr]
-            await self.async_turn_on(adapt_lights=not self._only_once)
+            # A restore after a reload is not a user turn-on, so keep manual control.
+            await self.async_turn_on(
+                adapt_lights=not self._only_once,
+                reset_manual_control=is_new_entry,
+            )
         else:
             self._state = False
             assert not self.remove_listeners
@@ -1264,9 +1273,27 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         self._context_cnt += 1
         return context
 
+    def _restart_auto_reset_timers(self) -> None:
+        """Restart auto-reset timers for lights still under manual control."""
+        kept = [
+            light for light in self.lights if self.manager.manual_control.get(light)
+        ]
+        self.manager.set_auto_reset_manual_control_times(
+            kept,
+            self._auto_reset_manual_control_time,
+        )
+        timers = self.manager.auto_reset_manual_control_timers
+        for light in kept:
+            if (timer := timers.get(light)) is None or not timer.is_running():
+                self.manager.set_manual_control_attributes(
+                    light,
+                    self.manager.manual_control[light],
+                )
+
     async def async_turn_on(  # type: ignore[override]
         self,
         adapt_lights: bool = True,
+        reset_manual_control: bool = True,
     ) -> None:
         """Turn on adaptive lighting."""
         _LOGGER.debug(
@@ -1277,7 +1304,9 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         if self.is_on:
             return
         self._state = True
-        self.manager.reset(*self.lights)
+        self.manager.reset(*self.lights, reset_manual_control=reset_manual_control)
+        if not reset_manual_control:
+            self._restart_auto_reset_timers()
         await self._setup_listeners()
         if adapt_lights:
             await self._update_attrs_and_maybe_adapt_lights(

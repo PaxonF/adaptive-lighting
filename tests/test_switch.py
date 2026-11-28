@@ -982,7 +982,12 @@ async def test_reload_cancels_old_manual_reset_and_keeps_service_tracking(hass):
     await hass.async_block_till_done()
     assert not old_timer.is_running()
     new_switch = hass.data[DOMAIN][entry.entry_id][SWITCH_DOMAIN]
-    assert hass.states.get(ENTITY_LIGHT_1).attributes[ATTR_BRIGHTNESS] == 128
+    # Manual control survives the reload with a fresh auto-reset timer.
+    assert hass.states.get(ENTITY_LIGHT_1).attributes[ATTR_BRIGHTNESS] == 77
+    assert new_switch.manager.manual_control[ENTITY_LIGHT_1]
+    new_timer = new_switch.manager.auto_reset_manual_control_timers[ENTITY_LIGHT_1]
+    assert new_timer is not old_timer
+    assert new_timer.is_running()
 
     events = []
     remove_listener = hass.bus.async_listen(f"{DOMAIN}.manual_control", events.append)
@@ -1002,6 +1007,44 @@ async def test_reload_cancels_old_manual_reset_and_keeps_service_tracking(hass):
     ] == [ENTITY_LIGHT_1]
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize("other_profile", [False, True])
+async def test_reload_keeps_manual_control(hass, other_profile):
+    """Reloading a profile keeps manual control; a user off/on still clears it."""
+    await setup_lights(hass)
+    if other_profile:  # the shared manager survives the reload
+        await setup_switch(hass, {CONF_NAME: "other", CONF_LIGHTS: [ENTITY_LIGHT_2]})
+    data = {
+        CONF_LIGHTS: [ENTITY_LIGHT_1],
+        CONF_INITIAL_TRANSITION: 0,
+        CONF_TRANSITION: 0,
+        CONF_MIN_BRIGHTNESS: 50,
+        CONF_MAX_BRIGHTNESS: 50,
+    }
+    entry, switch = await setup_switch(hass, data)
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        SERVICE_TURN_ON,
+        {ATTR_ENTITY_ID: ENTITY_LIGHT_1, ATTR_BRIGHTNESS: 77},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    assert switch.manager.manual_control[ENTITY_LIGHT_1]
+
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    switch = hass.data[DOMAIN][entry.entry_id][SWITCH_DOMAIN]
+    assert hass.states.get(ENTITY_LIGHT_1).attributes[ATTR_BRIGHTNESS] == 77
+    assert hass.states.get(switch.entity_id).attributes["manual_control"] == [
+        ENTITY_LIGHT_1,
+    ]
+
+    await switch.async_turn_off()
+    await switch.async_turn_on()
+    await hass.async_block_till_done()
+    assert not switch.manager.manual_control[ENTITY_LIGHT_1]
+    assert hass.states.get(ENTITY_LIGHT_1).attributes[ATTR_BRIGHTNESS] == 128
 
 
 async def test_manual_control_expiry_does_not_adapt_disabled_profile(hass):

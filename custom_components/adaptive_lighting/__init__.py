@@ -16,6 +16,7 @@ from .const import (
     ATTR_ADAPTIVE_LIGHTING_MANAGER,
     CONF_NAME,
     DOMAIN,
+    MANUAL_CONTROL_ON_RELOAD,
     SERVICE_APPLY,
     SERVICE_CHANGE_SWITCH_SETTINGS,
     SERVICE_SET_MANUAL_CONTROL,
@@ -135,6 +136,10 @@ async def async_unload_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> 
         # no more config_entries
         manager = data.pop(ATTR_ADAPTIVE_LIGHTING_MANAGER)
         manager.disable()
+        # Hand manual control to the next manager in case this is a reload.
+        hass.data[MANUAL_CONTROL_ON_RELOAD] = {
+            light: attrs for light, attrs in manager.manual_control.items() if attrs
+        }
 
     if not data:
         hass.data.pop(DOMAIN)

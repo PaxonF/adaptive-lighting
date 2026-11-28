@@ -304,6 +304,8 @@ ADAPT_COLOR_SWITCH = "adapt_color_switch"
 ADAPT_BRIGHTNESS_SWITCH = "adapt_brightness_switch"
 ATTR_ADAPTIVE_LIGHTING_MANAGER = "manager"
 UNDO_UPDATE_LISTENER = "undo_update_listener"
+# Keeps manual control while the last entry reloads and the manager is recreated
+MANUAL_CONTROL_ON_RELOAD = f"{DOMAIN}_manual_control_on_reload"
 NONE_STR = "None"
 ATTR_ADAPT_COLOR = "adapt_color"
 DOCS[ATTR_ADAPT_COLOR] = "Whether to adapt the color on supporting lights. 🌈"
